@@ -1,288 +1,203 @@
-Here is the revised examination paper with **all marks-related references, CI/CD requirements, GitHub Secrets, GitHub Actions and Pull Request submission removed**. The examination now focuses exclusively on Docker, Docker Compose, Docker Hub, persistence and Kubernetes.
+# TaskFlow — Full-Stack Containerized Application (Docker, Compose & Kubernetes)
 
-# Makeup Examination – Software Engineering and DevOps
+## 1. Project Overview
 
-**Topics:** Docker, Docker Compose, Docker Hub and Kubernetes
-
-| Particular      | Details                         |
-| --------------- | ------------------------------- |
-| Subject         | Software Engineering and DevOps |
-| Examination     | Makeup Examination              |
-| Submission Mode | PDF on Moodle                   |
+TaskFlow is a full-stack task management web application built with React, Vite, Express, PostgreSQL, and Redis. Users can register, authenticate with JWTs, create/update/delete tasks, and inspect Redis response caching (`postgres` vs `redis-cache`).
 
 ---
 
-## 1. Problem Statement
+## 2. Application Architecture
 
-You are given a full-stack application consisting of a frontend, backend, PostgreSQL and Redis.
+| Component | Technology | Port | Role |
+|---|---|---|---|
+| Frontend | React 18 + Vite 5 served by Nginx (`1.27-alpine`) | `80` | Serves the SPA and reverse-proxies `/api/` and `/health` to `http://backend:3000` |
+| Backend | Node.js 20 (`express`, `pg`, `redis`, `jsonwebtoken`, `bcryptjs`) | `3000` | REST API listening on `0.0.0.0:3000` |
+| Database | PostgreSQL (`16-alpine`) | `5432` | Persistent storage for `users` and `tasks` (`backend/db/init.sql`) |
+| Cache | Redis (`7-alpine`) | `6379` | Caches `GET /api/tasks` per user for 30 seconds |
 
-Your task is to containerize the application using Docker, run it using Docker Compose, publish the Docker images to Docker Hub, and deploy the application on a local Kubernetes cluster.
-
-Implement the complete solution independently. You may be asked to explain your implementation during the viva.
-
----
-
-## 2. Setup
-
-1. Fork the examination repository into your GitHub account.
-2. Clone your fork and perform all your work in it.
-
-```
-git clone https://github.com/jermgaming/SSED-makeup
-cd SSED-makeup
-```
+All inter-service communication uses Docker Compose / Kubernetes DNS service names (`postgres`, `redis`, `backend`) rather than `localhost`.
 
 ---
 
-## 3. Tasks
+## 3. Prerequisites
 
-### Task 1: Dockerfiles
+- Docker Desktop (Docker Engine + Docker Compose v2)
+- Docker Hub account (`tarrrrannnnnn`)
+- `kubectl` and `minikube` (Docker driver)
+- Git and Node.js 20+ (optional, for running `tests/api.test.js` locally)
 
-Create one Dockerfile each for the frontend and backend.
+Configure local environment variables before running Compose:
 
-**Backend:**
-
-- Use a Node.js base image.
-- Install dependencies.
-- Copy the application source code.
-- Expose the backend port.
-- Configure the container to start the backend server.
-
-**Frontend:**
-
-- Implement a multi-stage Docker build.
-- Use a Node.js image to build the frontend application.
-- Use Nginx to serve the production build.
-- Expose the frontend port.
-
-**Deliverable:** Two working Dockerfiles.
-
-### Task 2: Docker Compose
-
-Create a `docker-compose.yml` file that runs the following four services:
-
-- Frontend
-- Backend
-- PostgreSQL
-- Redis
-
-Your Docker Compose configuration must include:
-
-1. A custom Docker network used by all services.
-2. A named volume for PostgreSQL data.
-3. A health check for PostgreSQL.
-4. Backend connectivity to PostgreSQL and Redis using their service names instead of `localhost`.
-5. Environment variables for the database name, username and password.
-6. `depends_on` so that the backend starts after PostgreSQL becomes healthy.
-
-Run the application using:
-
+```bash
+cp .env.example .env
+# Edit .env with strong POSTGRES_PASSWORD and JWT_SECRET values
 ```
+
+---
+
+## 4. Docker Build Instructions
+
+Build the backend and frontend images from the repository root:
+
+```bash
+docker build -t tarrrrannnnnn/backend:latest ./backend
+docker build -t tarrrrannnnnn/frontend:latest ./frontend
+```
+
+- `backend/Dockerfile`: Single-stage production build using `node:20-alpine`, `npm install --omit=dev`, non-root `node` user, exposes port `3000`.
+- `frontend/Dockerfile`: Multi-stage build using `node:20-alpine` (`npm run build`) and `nginx:1.27-alpine` with `frontend/nginx.conf`, exposes port `80`.
+
+---
+
+## 5. Docker Compose Instructions
+
+Start all four services on the custom bridge network (`taskflow-network`) with persistent named volume `taskflow_postgres_data` and a PostgreSQL `pg_isready` health check:
+
+```bash
 docker compose up -d --build
 ```
 
-Verify that the frontend opens in the browser and the backend responds successfully.
+Verify running services, network, volume, and health:
 
-**Deliverable:** A working `docker-compose.yml` file.
-
-### Task 3: Docker Hub
-
-1. Create two repositories on Docker Hub:
-   - frontend
-   - backend
-2. Build and tag the images using the following naming convention:
-
-```
-YOUR_DOCKERHUB_USERNAME/frontend:latest
-YOUR_DOCKERHUB_USERNAME/backend:latest
+```bash
+docker compose ps
+docker compose logs --tail=30
+docker network ls
+docker volume ls
+curl http://localhost/health
 ```
 
-3. Push both images to Docker Hub.
-4. Verify that both images are visible in your Docker Hub account.
+Access the application in a browser at `http://localhost`.
 
-**Deliverable:** Two successfully published Docker images.
+---
 
-### Task 4: Deployment Using Published Images
+## 6. Docker Hub Publishing Instructions
 
-Create a file named `docker-compose.deploy.yml` that runs the application using your published Docker Hub images.
+Log in to Docker Hub and push both tagged images:
 
-Requirements:
-
-- Use the `latest` tag of your frontend and backend images.
-- Do not use `build:` for the frontend and backend services.
-- Use official PostgreSQL and Redis images.
-- Retain the custom Docker network.
-- Retain the named PostgreSQL volume.
-
-Run the application using:
-
+```bash
+docker login
+docker push tarrrrannnnnn/backend:latest
+docker push tarrrrannnnnn/frontend:latest
 ```
+
+Verify pull availability:
+
+```bash
+docker pull tarrrrannnnnn/backend:latest
+docker pull tarrrrannnnnn/frontend:latest
+```
+
+Published image URLs:
+- Frontend: `https://hub.docker.com/r/tarrrrannnnnn/frontend`
+- Backend: `https://hub.docker.com/r/tarrrrannnnnn/backend`
+
+---
+
+## 7. Published-Image Deployment
+
+Stop the build-based Compose stack (retaining volumes) and deploy using `docker-compose.deploy.yml`, which pulls `tarrrrannnnnn/frontend:latest` and `tarrrrannnnnn/backend:latest` without any `build:` directives:
+
+```bash
+docker compose down
 docker compose -f docker-compose.deploy.yml up -d
+docker compose -f docker-compose.deploy.yml ps
 ```
 
-Verify that all services are running and the application is accessible.
+---
 
-**Deliverable:** A working `docker-compose.deploy.yml` file.
+## 8. PostgreSQL Persistence Verification
 
-### Task 5: PostgreSQL Data Persistence
+Verify that PostgreSQL records survive container removal and recreation via the named volume `taskflow_postgres_data`:
 
-Demonstrate that PostgreSQL data is not lost when the container is recreated.
+```bash
+# 1. Insert data via the UI or API, then query PostgreSQL:
+docker compose -f docker-compose.deploy.yml exec -T postgres psql -U taskflow_user -d taskflow -c "SELECT id, title, status FROM tasks;"
 
-Perform the following steps:
+# 2. Stop and remove only the postgres container:
+docker compose -f docker-compose.deploy.yml stop postgres
+docker compose -f docker-compose.deploy.yml rm -f postgres
 
-1. Add some data to the application.
-2. Verify that the data is stored in PostgreSQL.
-3. Stop and remove the PostgreSQL container.
-4. Recreate the PostgreSQL container using Docker Compose.
-5. Verify that the previously stored data is still available.
+# 3. Recreate only the postgres container:
+docker compose -f docker-compose.deploy.yml up -d postgres
 
-Capture terminal output or screenshots as proof.
-
-**Deliverable:** Screenshots demonstrating successful PostgreSQL data persistence.
-
-### Task 6: Kubernetes Deployment
-
-Deploy the application on a local Kubernetes cluster using Minikube or kind.
-
-Use the Docker Hub images published in Task 3.
-
-Create a folder named `k8s/` containing YAML configuration files for the following resources:
-
-**1. Backend**
-
-- Create a Deployment with one replica using your published backend image.
-- Create a ClusterIP Service.
-
-**2. Frontend**
-
-- Create a Deployment with one replica using your published frontend image.
-- Create a NodePort Service to access the application through a browser.
-
-**3. PostgreSQL and Redis**
-
-- Create one Deployment and one ClusterIP Service for PostgreSQL.
-- Create one Deployment and one ClusterIP Service for Redis.
-- Use the official PostgreSQL and Redis images.
-
-**4. Kubernetes Secret**
-
-- Create a Secret to store the PostgreSQL password.
-- Use the Secret in both PostgreSQL and backend Deployments.
-
-Apply the Kubernetes configuration files:
-
+# 4. Verify the original rows remain intact:
+docker compose -f docker-compose.deploy.yml exec -T postgres psql -U taskflow_user -d taskflow -c "SELECT id, title, status FROM tasks;"
 ```
+
+---
+
+## 9. Kubernetes Deployment
+
+Create a local `k8s/secret.yaml` from `k8s/secret.yaml.example` (ignored by Git via `.gitignore`):
+
+```bash
+cp k8s/secret.yaml.example k8s/secret.yaml
+# Replace POSTGRES_PASSWORD and JWT_SECRET with secure values
+```
+
+Start Minikube and apply all manifests in `k8s/`:
+
+```bash
+minikube start --driver=docker
 kubectl apply -f k8s/
 ```
 
-Verify the deployment:
+Manifests in `k8s/`:
+- `postgres.yaml`: `ConfigMap` (`postgres-init-sql`), `PersistentVolumeClaim` (`postgres-pvc`), Deployment, and `ClusterIP` Service (`postgres:5432`).
+- `redis.yaml`: Deployment and `ClusterIP` Service (`redis:6379`).
+- `backend.yaml`: Deployment (`replicas: 1`, `tarrrrannnnnn/backend:latest`) referencing `taskflow-secret`, plus `ClusterIP` Service (`backend:3000`).
+- `frontend.yaml`: Deployment (`replicas: 1`, `tarrrrannnnnn/frontend:latest`) and `NodePort` Service (`frontend:80`, `nodePort: 30080`).
+- `secret.yaml.example`: Template for `taskflow-secret` (`k8s/secret.yaml` is gitignored).
 
-```
+---
+
+## 10. Kubernetes Verification
+
+Check pods, deployments, services, and secrets:
+
+```bash
 kubectl get pods
+kubectl get deployments
 kubectl get svc
+kubectl get secrets
 ```
 
-Complete the following checks:
+Open the application in the browser:
 
-1. Verify that all pods reach the `Running` status.
-2. Open the frontend in the browser using:
-
-```
+```bash
 minikube service frontend
+# or:
+kubectl port-forward svc/frontend 8080:80
 ```
 
-Alternatively, use `kubectl port-forward`.
+Verify Kubernetes self-healing by deleting only the backend pod and watching it recreate automatically:
 
-3. Delete the backend pod:
-
+```bash
+kubectl get pods
+kubectl delete pod <backend-pod-name>
+kubectl get pods -w
 ```
-kubectl delete pod <pod-name>
-```
-
-4. Verify that Kubernetes automatically creates a replacement pod.
-
-**Deliverable:** The complete `k8s/` folder and screenshots of the Kubernetes deployment and verification commands.
 
 ---
 
-## 4. PDF Documentation
+## 11. Cleanup Instructions
 
-**Filename:** `ROLL_NUMBER_STUDENT_NAME_SET3.pdf`
+Stop Docker Compose without removing database volumes:
 
-The PDF must contain the following sections:
+```bash
+docker compose -f docker-compose.deploy.yml down
+```
 
-### A. Student Details
+Remove Kubernetes resources or stop Minikube:
 
-- Student Name
-- Roll Number
-- Section
-- GitHub Username
-- Docker Hub Username
+```bash
+kubectl delete -f k8s/
+minikube stop
+```
 
-### B. Important Links
+To remove persistent volumes as well (destructive):
 
-- GitHub fork repository URL
-- Docker Hub frontend image URL
-- Docker Hub backend image URL
-
-### C. Screenshots
-
-Include genuine screenshots of the following:
-
-1. Frontend and backend Docker images built successfully.
-2. Docker Compose services running (`docker compose ps`).
-3. Application working in the browser.
-4. Docker Hub repositories showing the published frontend and backend images.
-5. Application deployed using `docker-compose.deploy.yml`.
-6. PostgreSQL data persistence verification.
-7. Kubernetes pods running (`kubectl get pods`).
-8. Kubernetes services running (`kubectl get svc`).
-9. Application opened in the browser through Kubernetes.
-10. New backend pod created automatically after deleting the existing backend pod.
-
-### D. Declaration
-
-"I hereby declare that the submitted implementation has been completed by me and the screenshots represent my actual work."
-
-Upload the completed PDF to Moodle.
-
----
-
-## 5. Important Instructions
-
-1. Work independently using your own GitHub and Docker Hub accounts.
-2. Do not hardcode passwords or access tokens in the repository.
-3. Do not share your access tokens with anyone.
-4. All screenshots must represent your actual implementation.
-5. Ensure that your application works before submitting the PDF.
-6. Be prepared to explain the following concepts during the viva:
-   - Dockerfiles and Docker images.
-   - Multi-stage Docker builds.
-   - Docker Compose services and networking.
-   - Named volumes and data persistence.
-   - Docker Hub image publishing.
-   - Kubernetes Deployments and Services.
-   - Kubernetes Secrets.
-   - Pod recreation and self-healing.
-
----
-
-## 6. Final Checklist
-
-- Repository forked and cloned.
-- Frontend Dockerfile created.
-- Backend Dockerfile created.
-- `docker-compose.yml` created and working.
-- Custom Docker network configured.
-- PostgreSQL named volume configured.
-- PostgreSQL health check configured.
-- Frontend and backend images published to Docker Hub.
-- `docker-compose.deploy.yml` created and tested.
-- PostgreSQL data persistence verified.
-- Kubernetes YAML files created inside `k8s/`.
-- All Kubernetes pods running.
-- Frontend accessible through Kubernetes.
-- Backend pod recreation verified.
-- PDF documentation completed and uploaded to Moodle.
-
-**Good Luck!**
+```bash
+docker compose -f docker-compose.deploy.yml down -v
+```
